@@ -1,0 +1,8 @@
+{
+  "name": "Remix: Project Darkyn: Night Shield",
+  "description": "A cinematic, emotionally powerful, Gotham-inspired landing and defense command platform representing Gotham\u0027s final protector.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
