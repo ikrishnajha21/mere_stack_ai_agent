@@ -116,7 +116,7 @@ export default function VoiceView({
           <div className="w-full flex flex-wrap items-center justify-between gap-2">
             <span className="text-[10px] font-mono tracking-[0.25em] uppercase text-slate-400">
               {voice.isRecognitionSupported
-                ? `Speech API Ready (${voice.permissionState})`
+                ? `Browser Speech API · May use network (${voice.permissionState})`
                 : 'Speech API Unavailable · Simulation Mode'}
             </span>
 

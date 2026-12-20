@@ -4,7 +4,7 @@
 const viteEnv = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env;
 
 export const API_BASE_URL: string =
-  viteEnv?.VITE_API_BASE_URL || 'http://localhost:5000/api';
+  viteEnv?.VITE_API_BASE_URL?.replace(/\/$/, '') || '';
 
 export interface ApiResponse<T> {
   ok: boolean;
@@ -16,7 +16,11 @@ export async function apiRequest<T>(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<ApiResponse<T>> {
-  const url = `${API_BASE_URL.replace(/\/$/, '')}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
+  if (!API_BASE_URL) {
+    return { ok: false, error: 'Backend API is not configured.' };
+  }
+
+  const url = `${API_BASE_URL}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
 
   try {
     const response = await fetch(url, {

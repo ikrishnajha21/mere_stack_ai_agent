@@ -11,7 +11,7 @@ const SAMPLE_RESULTS: SearchResult[] = [
     websiteName: 'Systems Security Journal',
     description:
       'Reference patterns for capability-scoped tool execution, human approval checkpoints, and auditable action ledgers in personal assistants.',
-    url: 'https://example.org/research/zero-trust-personal-ai',
+    url: 'local://darkyn/research/zero-trust-personal-ai',
     publishedAt: '2026-11-18',
     category: 'Security',
     relevanceScore: 98,
@@ -22,7 +22,7 @@ const SAMPLE_RESULTS: SearchResult[] = [
     websiteName: 'Web Audio Engineering',
     description:
       'Practical guide to microphone permission lifecycles, visual state machines, and graceful fallbacks across desktop and mobile browsers.',
-    url: 'https://example.org/guides/voice-ui-state-machines',
+    url: 'local://darkyn/guides/voice-ui-state-machines',
     publishedAt: '2026-10-29',
     category: 'Voice AI',
     relevanceScore: 94,
@@ -33,7 +33,7 @@ const SAMPLE_RESULTS: SearchResult[] = [
     websiteName: 'Knowledge Systems Review',
     description:
       'Comparing explicit user-curated memory vaults against automatic embedding retrieval for predictable long-term assistant personalization.',
-    url: 'https://example.org/papers/hybrid-memory-vaults',
+    url: 'local://darkyn/papers/hybrid-memory-vaults',
     publishedAt: '2026-09-12',
     category: 'Memory',
     relevanceScore: 91,
@@ -44,7 +44,7 @@ const SAMPLE_RESULTS: SearchResult[] = [
     websiteName: 'Applied Retrieval Digest',
     description:
       'Best practices for PDF chunking, metadata extraction, and citation-backed question answering over private libraries.',
-    url: 'https://example.org/articles/document-ingestion-pipelines',
+    url: 'local://darkyn/articles/document-ingestion-pipelines',
     publishedAt: '2026-08-22',
     category: 'Documents',
     relevanceScore: 88,
@@ -69,8 +69,8 @@ const SEED_BRIEFS: ResearchBrief[] = [
       'Prototype UI simulates this workflow locally until backend orchestration is attached.',
     ],
     sources: [
-      { title: 'Zero-Trust Architectures for Autonomous Personal AI Agents', url: 'https://example.org/research/zero-trust-personal-ai' },
-      { title: 'Hybrid Memory Graphs: Combining Structured Vaults with Semantic Recall', url: 'https://example.org/papers/hybrid-memory-vaults' },
+      { title: 'Zero-Trust Architectures for Autonomous Personal AI Agents', url: 'local://darkyn/research/zero-trust-personal-ai' },
+      { title: 'Hybrid Memory Graphs: Combining Structured Vaults with Semantic Recall', url: 'local://darkyn/papers/hybrid-memory-vaults' },
     ],
     savedAt: '2026-12-15',
   },

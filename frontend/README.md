@@ -41,7 +41,7 @@ A futuristic personal AI voice assistant and intelligence command centre built w
 # Install dependencies
 npm install
 
-# Run development server (port 3000)
+# Run the local-only development server (http://localhost:3001)
 npm run dev
 
 # Type check
@@ -53,14 +53,13 @@ npm run build
 
 ## Environment Configuration
 
-Copy `.env.example` to `.env` when integrating with a local or hosted backend:
+No environment variables or backend are required to run the frontend. The services use local prototype data and browser storage.
 
-```env
-VITE_API_BASE_URL=http://localhost:5000/api
-VITE_APP_NAME=PROJECT DARKYN — NIGHT SHIELD
-```
+For a future backend integration, copy `.env.example` to `.env` and set `VITE_API_BASE_URL`. No API keys, database credentials, or secrets belong in frontend environment variables.
 
-No private API keys, database credentials, or secrets belong in frontend environment variables.
+The Vite development server listens only on `127.0.0.1:3001`; port 3000 is reserved by the Windows Pgbouncer service on the inspected development machine. Vite reports an error rather than silently switching ports if port 3001 is occupied.
+
+Voice commands can be tested offline with the built-in simulated prompts. Live microphone recognition uses the browser's SpeechRecognition implementation, which may rely on a browser-managed online service; speech synthesis is provided by the browser.
 
 ## Architecture Notes
 
