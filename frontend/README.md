@@ -41,7 +41,10 @@ A futuristic personal AI voice assistant and intelligence command centre built w
 # Install dependencies
 npm install
 
-# Run the local-only development server (http://localhost:3001)
+# Configure the backend URL (PowerShell)
+Copy-Item .env.example .env
+
+# Run the frontend (http://127.0.0.1:3001)
 npm run dev
 
 # Type check
@@ -53,15 +56,22 @@ npm run build
 
 ## Environment Configuration
 
-No environment variables or backend are required to run the frontend. The services use local prototype data and browser storage.
+Set `VITE_API_BASE_URL` to the Express API base URL. The provided `.env.example` targets `http://localhost:5000/api/v1`. Vite must be restarted after changing `.env`.
 
-For a future backend integration, copy `.env.example` to `.env` and set `VITE_API_BASE_URL`. No API keys, database credentials, or secrets belong in frontend environment variables.
+No API keys, database credentials, or secrets belong in frontend environment variables. The backend must allow the frontend origin (`http://127.0.0.1:3001`) through its `FRONTEND_URL` CORS setting.
 
 The Vite development server listens only on `127.0.0.1:3001`; port 3000 is reserved by the Windows Pgbouncer service on the inspected development machine. Vite reports an error rather than silently switching ports if port 3001 is occupied.
 
-Voice commands can be tested offline with the built-in simulated prompts. Live microphone recognition uses the browser's SpeechRecognition implementation, which may rely on a browser-managed online service; speech synthesis is provided by the browser.
+Run the backend from the repository root in a separate terminal:
+
+```powershell
+Set-Location .\backend
+npm run dev
+```
+
+Set the backend's MongoDB and Ollama configuration in its own `.env` file. Live microphone recognition uses the browser's SpeechRecognition implementation, which may rely on a browser-managed online service; recognized text and quick voice prompts use the same backend chat endpoint, and speech synthesis remains browser-based.
 
 ## Architecture Notes
 
-- **Current Phase (Frontend-Only)**: All modules (`chatService`, `voiceService`, `memoryService`, `documentService`, `searchService`, `taskService`, `settingsService`) operate locally with `localStorage` persistence and simulated intelligence responses.
-- **Planned Backend Phase (MERN + AI)**: A dedicated Node.js + Express.js + MongoDB backend will expose REST/streaming endpoints matching the existing `src/services/*` boundaries via `src/services/apiClient.ts`, keeping AI provider keys and database access strictly server-side.
+- **Backend-integrated**: Conversations, chat messages, memories, and memory suggestions use the Express + MongoDB API through `src/services/apiClient.ts`.
+- **Local-only modules**: Settings, tasks, documents, web research samples, and UI-only memory tags/pin state remain in browser storage because the backend does not expose corresponding endpoints or fields.

@@ -1,50 +1,61 @@
-// Future MERN backend HTTP client boundary (Node.js + Express + MongoDB)
-// Currently services operate in frontend-only localStorage simulation mode.
-
 const viteEnv = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env;
 
 export const API_BASE_URL: string =
   viteEnv?.VITE_API_BASE_URL?.replace(/\/$/, '') || '';
 
-export interface ApiResponse<T> {
-  ok: boolean;
-  data?: T;
-  error?: string;
+export class ApiError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ApiError';
+  }
 }
 
 export async function apiRequest<T>(
   endpoint: string,
   options: RequestInit = {}
-): Promise<ApiResponse<T>> {
+): Promise<T> {
   if (!API_BASE_URL) {
-    return { ok: false, error: 'Backend API is not configured.' };
+    throw new ApiError('Backend API is not configured. Set VITE_API_BASE_URL and restart Vite.');
   }
 
   const url = `${API_BASE_URL}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
 
+  let response: Response;
   try {
-    const response = await fetch(url, {
+    response = await fetch(url, {
       headers: {
         'Content-Type': 'application/json',
         ...options.headers,
       },
-      credentials: 'include',
       ...options,
     });
-
-    if (!response.ok) {
-      return {
-        ok: false,
-        error: `Request failed (${response.status} ${response.statusText})`,
-      };
-    }
-
-    const data = (await response.json()) as T;
-    return { ok: true, data };
   } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : 'Network error',
-    };
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new ApiError('The backend request was cancelled.');
+    }
+    throw new ApiError(
+      'Unable to connect to the NIGHT SHIELD backend. Check that it is running and VITE_API_BASE_URL is correct.'
+    );
   }
+
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new ApiError(
+      response.ok
+        ? 'The backend returned an invalid response.'
+        : `The backend request failed (${response.status}).`
+    );
+  }
+
+  if (!response.ok) {
+    throw new ApiError(`The backend request failed (${response.status}).`);
+  }
+
+  if (!payload || typeof payload !== 'object') {
+    throw new ApiError('The backend returned an invalid response.');
+  }
+
+  return payload as T;
 }

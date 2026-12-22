@@ -1,17 +1,20 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Brain,
   Calendar,
+  Check,
   Edit3,
   Pin,
   Plus,
   Search,
   Tag,
   Trash2,
+  X,
 } from 'lucide-react';
-import { Memory, MemoryCategory } from '../../types';
+import { Memory, MemoryCategory, MemorySuggestion } from '../../types';
 import { MEMORY_CATEGORIES, memoryService } from '../../services/memoryService';
+import { memorySuggestionService } from '../../services/memorySuggestionService';
 import { NSButton, NSCard, NSModal, NSPageHeader } from '../shared/NightShieldUI';
 import { listItemVariants } from '../../utils/motion';
 
@@ -38,6 +41,43 @@ export default function MemoryView({
   const [formCategory, setFormCategory] = useState<MemoryCategory>('Personal Preferences');
   const [formTags, setFormTags] = useState('');
   const [formPinned, setFormPinned] = useState(false);
+  const [suggestions, setSuggestions] = useState<MemorySuggestion[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [suggestionActionId, setSuggestionActionId] = useState<string | null>(null);
+  const [requestError, setRequestError] = useState<string | null>(null);
+  const suggestionActionRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    const errors: string[] = [];
+    Promise.all([
+      memoryService
+        .listMemories()
+        .then((loaded) => {
+          if (active) onMemoriesChange(loaded);
+        })
+        .catch((error: unknown) => {
+          errors.push(error instanceof Error ? error.message : 'Unable to load memories.');
+        }),
+      memorySuggestionService
+        .listSuggestions()
+        .then((loaded) => {
+          if (active) setSuggestions(loaded);
+        })
+        .catch((error: unknown) => {
+          errors.push(error instanceof Error ? error.message : 'Unable to load suggestions.');
+        }),
+    ]).finally(() => {
+      if (active) {
+        setRequestError(errors.length ? errors.join(' ') : null);
+        setIsLoading(false);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [onMemoriesChange]);
 
   const filteredMemories = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -86,61 +126,99 @@ export default function MemoryView({
     setModalOpen(true);
   };
 
-  const handleSaveModal = (e: React.FormEvent) => {
+  const handleSaveModal = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formTitle.trim() || !formDesc.trim()) return;
+    if (!formTitle.trim() || !formDesc.trim() || saving) return;
     const tags = formTags
       .split(',')
       .map((t) => t.trim())
       .filter(Boolean);
 
-    if (editingMemory) {
-      const updated = memoryService.updateMemory(editingMemory.id, {
+    setSaving(true);
+    setRequestError(null);
+    try {
+      const input = {
         title: formTitle.trim(),
         description: formDesc.trim(),
         category: formCategory,
         tags,
         pinned: formPinned,
-      });
-      onMemoriesChange(updated);
-      onLogActivity(`Updated memory: ${formTitle.trim()}`, 'Memory Vault');
-    } else {
-      const updated = memoryService.createMemory({
-        title: formTitle.trim(),
-        description: formDesc.trim(),
-        category: formCategory,
-        tags,
-        pinned: formPinned,
-      });
-      onMemoriesChange(updated);
-      setSelectedId(updated[0].id);
-      onLogActivity(`Saved memory: ${formTitle.trim()}`, 'Memory Vault');
+      };
+      if (editingMemory) {
+        const updatedMemory = await memoryService.updateMemory(editingMemory.id, input);
+        onMemoriesChange(
+          memories.map((memory) => (memory.id === updatedMemory.id ? updatedMemory : memory))
+        );
+        onLogActivity(`Updated memory: ${formTitle.trim()}`, 'Memory Vault');
+      } else {
+        const created = await memoryService.createMemory(input);
+        onMemoriesChange([created, ...memories]);
+        setSelectedId(created.id);
+        onLogActivity(`Saved memory: ${formTitle.trim()}`, 'Memory Vault');
+      }
+      setModalOpen(false);
+    } catch (error) {
+      setRequestError(error instanceof Error ? error.message : 'Unable to save memory.');
+    } finally {
+      setSaving(false);
     }
-    setModalOpen(false);
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     const target = memories.find((m) => m.id === id);
-    const updated = memoryService.deleteMemory(id);
-    onMemoriesChange(updated);
-    if (selectedId === id) {
-      setSelectedId(updated[0]?.id || null);
-    }
-    if (target) {
-      onLogActivity(`Deleted memory: ${target.title}`, 'Memory Vault');
+    setRequestError(null);
+    try {
+      await memoryService.deleteMemory(id);
+      const updated = memories.filter((memory) => memory.id !== id);
+      onMemoriesChange(updated);
+      if (selectedId === id) setSelectedId(updated[0]?.id || null);
+      if (target) onLogActivity(`Deleted memory: ${target.title}`, 'Memory Vault');
+    } catch (error) {
+      setRequestError(error instanceof Error ? error.message : 'Unable to delete memory.');
     }
   };
 
   const handleTogglePin = (id: string) => {
-    const updated = memoryService.togglePin(id);
-    onMemoriesChange(updated);
+    onMemoriesChange(
+      memories.map((memory) =>
+        memory.id === id ? memoryService.togglePin(memory) : memory
+      )
+    );
+  };
+
+  const handleSuggestionAction = async (suggestion: MemorySuggestion, approve: boolean) => {
+    if (suggestionActionRef.current) return;
+    suggestionActionRef.current = true;
+    setSuggestionActionId(suggestion.id);
+    setRequestError(null);
+    try {
+      if (approve) {
+        await memorySuggestionService.approveSuggestion(suggestion.id);
+        onLogActivity('Approved a memory suggestion', 'Memory Vault');
+      } else {
+        await memorySuggestionService.rejectSuggestion(suggestion.id);
+      }
+      const [updatedMemories, updatedSuggestions] = await Promise.all([
+        memoryService.listMemories(),
+        memorySuggestionService.listSuggestions(),
+      ]);
+      onMemoriesChange(updatedMemories);
+      setSuggestions(updatedSuggestions);
+    } catch (error) {
+      setRequestError(
+        error instanceof Error ? error.message : 'Unable to update memory suggestion.'
+      );
+    } finally {
+      suggestionActionRef.current = false;
+      setSuggestionActionId(null);
+    }
   };
 
   return (
     <div className="space-y-6">
       <NSPageHeader
         title="Memory Vault"
-        subtitle="Persistent personal context and pinned preferences stored locally."
+        subtitle="Persistent personal context and pinned preferences stored in MongoDB."
         action={
           <NSButton variant="primary" size="sm" onClick={openAddModal}>
             <Plus size={14} />
@@ -148,6 +226,69 @@ export default function MemoryView({
           </NSButton>
         }
       />
+
+      <p className="text-[11px] font-mono text-slate-500">
+        Tags and pin state remain in this browser; the backend stores memory content and category.
+      </p>
+
+      {requestError && (
+        <div
+          role="alert"
+          className="rounded-lg border border-red-900/50 bg-red-950/30 px-4 py-3 text-xs font-mono text-red-300"
+        >
+          {requestError}
+        </div>
+      )}
+
+      <NSCard className="p-5 space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-white">
+            Pending Memory Suggestions
+          </h3>
+          <span className="text-[10px] font-mono text-slate-500">{suggestions.length} pending</span>
+        </div>
+        {isLoading ? (
+          <p className="text-xs font-mono text-slate-500">Loading memory suggestions...</p>
+        ) : suggestions.length === 0 ? (
+          <p className="text-xs font-mono text-slate-500">No pending suggestions.</p>
+        ) : (
+          <div className="space-y-2">
+            {suggestions.map((suggestion) => (
+              <div
+                key={suggestion.id}
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg bg-black/45 border border-white/10 p-3"
+              >
+                <div className="min-w-0 space-y-1">
+                  <p className="text-xs text-slate-200 whitespace-pre-wrap">{suggestion.content}</p>
+                  <span className="text-[10px] font-mono text-blue-200">
+                    {suggestion.category} · {suggestion.createdAt}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <NSButton
+                    variant="primary"
+                    size="sm"
+                    disabled={Boolean(suggestionActionId)}
+                    onClick={() => void handleSuggestionAction(suggestion, true)}
+                  >
+                    <Check size={12} />
+                    <span>Approve</span>
+                  </NSButton>
+                  <NSButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={Boolean(suggestionActionId)}
+                    onClick={() => void handleSuggestionAction(suggestion, false)}
+                  >
+                    <X size={12} />
+                    <span>Reject</span>
+                  </NSButton>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </NSCard>
 
       {/* Search & Category Filter */}
       <NSCard className="p-4 space-y-3">
@@ -183,10 +324,18 @@ export default function MemoryView({
       {/* Main Split: List + Detail Panel */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <section className="lg:col-span-7 space-y-2.5">
-          {filteredMemories.length === 0 ? (
+          {isLoading ? (
+            <NSCard className="p-10 text-center text-xs font-mono text-slate-400">
+              Loading Memory Vault...
+            </NSCard>
+          ) : filteredMemories.length === 0 ? (
             <NSCard className="p-10 text-center space-y-3">
               <Brain size={24} className="mx-auto text-slate-500" />
-              <p className="text-sm text-slate-400">No memories match your current filters.</p>
+              <p className="text-sm text-slate-400">
+                {memories.length === 0
+                  ? 'No memories have been saved yet.'
+                  : 'No memories match your current filters.'}
+              </p>
               <NSButton variant="secondary" size="sm" onClick={openAddModal}>
                 Create New Memory
               </NSButton>
@@ -420,7 +569,7 @@ export default function MemoryView({
               Cancel
             </NSButton>
             <NSButton type="submit" variant="primary" size="sm">
-              {editingMemory ? 'Save Changes' : 'Save Memory'}
+              {saving ? 'Saving...' : editingMemory ? 'Save Changes' : 'Save Memory'}
             </NSButton>
           </div>
         </form>

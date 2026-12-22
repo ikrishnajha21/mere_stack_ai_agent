@@ -20,7 +20,7 @@ import WebIntelView from './components/views/WebIntelView';
 import TaskControlView from './components/views/TaskControlView';
 import SettingsView from './components/views/SettingsView';
 
-// Domain types & mock service abstractions
+// Domain types & local-only service abstractions
 import {
   ActivityFeedItem,
   AssistantSettings,
@@ -31,7 +31,7 @@ import {
   NotificationItem,
   Task,
 } from './types';
-import { chatService } from './services/chatService';
+import { conversationService } from './services/conversationService';
 import { memoryService } from './services/memoryService';
 import { documentService } from './services/documentService';
 import { taskService } from './services/taskService';
@@ -56,11 +56,10 @@ export default function App() {
   const [isLightningActive, setIsLightningActive] = useState(false);
   const [flashIntensity, setFlashIntensity] = useState(0);
 
-  // Shared Frontend Prototype State (backed by modular mock services)
-  const [conversations, setConversations] = useState<Conversation[]>(() =>
-    chatService.listConversations()
-  );
-  const [memories, setMemories] = useState<Memory[]>(() => memoryService.listMemories());
+  // Backend-backed conversation state; unrelated modules remain browser-local.
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [conversationLoadError, setConversationLoadError] = useState<string | null>(null);
+  const [memories, setMemories] = useState<Memory[]>([]);
   const [documents, setDocuments] = useState<Document[]>(() =>
     documentService.listDocuments()
   );
@@ -72,6 +71,36 @@ export default function App() {
     INITIAL_NOTIFICATIONS
   );
   const [activityFeed, setActivityFeed] = useState<ActivityFeedItem[]>(INITIAL_ACTIVITY);
+
+  useEffect(() => {
+    let active = true;
+    conversationService
+      .listConversations()
+      .then((loaded) => {
+        if (!active) return;
+        setConversations((current) => {
+          const currentById = new Map<string, Conversation>();
+          current.forEach((conversation) => currentById.set(conversation.id, conversation));
+          return [
+            ...current.filter((conversation) => !loaded.some((item) => item.id === conversation.id)),
+            ...loaded.map((conversation) => {
+              const existing = currentById.get(conversation.id);
+              return existing?.messages.length ? existing : conversation;
+            }),
+          ];
+        });
+        setConversationLoadError(null);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setConversationLoadError(
+          error instanceof Error ? error.message : 'Unable to load conversations.'
+        );
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Smooth mouse parallax damping for Landing cowl
   useEffect(() => {
@@ -130,10 +159,28 @@ export default function App() {
     settingsService.saveSettings(next);
   };
 
-  const handleClearAllConversations = () => {
-    chatService.saveConversations([]);
-    setConversations([]);
-    handleLogActivity('Cleared all local conversation threads', 'System Settings');
+  const handleConversationsChange = (updated: Conversation[]) => {
+    setConversations(updated);
+    setConversationLoadError(null);
+  };
+
+  const handleClearAllConversations = async () => {
+    try {
+      await Promise.all(
+        conversations.map((conversation) => conversationService.deleteConversation(conversation.id))
+      );
+      setConversations([]);
+      setConversationLoadError(null);
+      handleLogActivity('Deleted all conversation threads', 'System Settings');
+    } catch (error) {
+      const deleteError = error instanceof Error ? error.message : 'Unable to delete all conversations.';
+      try {
+        setConversations(await conversationService.listConversations());
+        setConversationLoadError(deleteError);
+      } catch {
+        setConversationLoadError(`${deleteError} The conversation list could not be refreshed.`);
+      }
+    }
   };
 
   // Workspace density padding helper
@@ -300,6 +347,15 @@ export default function App() {
                 tasks={tasks}
               />
 
+              {conversationLoadError && (
+                <div
+                  role="alert"
+                  className="mx-5 mt-4 rounded-lg border border-red-900/50 bg-red-950/30 px-4 py-3 text-xs font-mono text-red-300"
+                >
+                  {conversationLoadError}
+                </div>
+              )}
+
               <main className={`flex-1 ${densityPadding} max-w-[1440px] w-full mx-auto`}>
                 <AnimatePresence mode="wait">
                   <motion.div
@@ -322,7 +378,7 @@ export default function App() {
                       <AssistantView
                         assistantName={settings.general.assistantName}
                         conversations={conversations}
-                        onConversationsChange={setConversations}
+                        onConversationsChange={handleConversationsChange}
                         onLogActivity={handleLogActivity}
                       />
                     )}
@@ -331,6 +387,8 @@ export default function App() {
                       <VoiceView
                         assistantName={settings.general.assistantName}
                         voiceSettings={settings.voice}
+                        conversations={conversations}
+                        onConversationsChange={handleConversationsChange}
                         onUpdateVoiceSettings={(patch) =>
                           handleUpdateSettings({
                             ...settings,

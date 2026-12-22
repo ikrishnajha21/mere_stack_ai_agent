@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { AlertTriangle, Mic, MicOff, Play, Square, Trash2 } from 'lucide-react';
-import { AssistantSettings, VoiceState, VoiceTranscriptEntry } from '../../types';
+import { AssistantSettings, Conversation, Message, VoiceState, VoiceTranscriptEntry } from '../../types';
 import { voiceService } from '../../services/voiceService';
+import { chatService } from '../../services/chatService';
+import { conversationService } from '../../services/conversationService';
 import { useVoiceAssistant } from '../../hooks/useVoiceAssistant';
 import DarkynOrb from '../shared/DarkynOrb';
 import { NSButton, NSCard } from '../shared/NightShieldUI';
@@ -11,6 +13,8 @@ import { cardEntranceVariants } from '../../utils/motion';
 interface VoiceViewProps {
   assistantName: string;
   voiceSettings: AssistantSettings['voice'];
+  conversations: Conversation[];
+  onConversationsChange: (updated: Conversation[]) => void;
   onUpdateVoiceSettings: (patch: Partial<AssistantSettings['voice']>) => void;
   onLogActivity: (title: string, category: string) => void;
 }
@@ -33,6 +37,8 @@ const QUICK_VOICE_COMMANDS = [
 export default function VoiceView({
   assistantName,
   voiceSettings,
+  conversations,
+  onConversationsChange,
   onUpdateVoiceSettings,
   onLogActivity,
 }: VoiceViewProps) {
@@ -42,10 +48,16 @@ export default function VoiceView({
   const [recognizedPreview, setRecognizedPreview] = useState('');
   const [replyPreview, setReplyPreview] = useState('');
   const [previewStateOverride, setPreviewStateOverride] = useState<VoiceState | null>(null);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [requestError, setRequestError] = useState<string | null>(null);
+  const processingRef = useRef(false);
 
-  const handleProcessSpokenText = (spokenText: string) => {
+  const handleProcessSpokenText = async (spokenText: string) => {
     const clean = spokenText.trim();
-    if (!clean) return;
+    if (!clean || processingRef.current) return;
+    processingRef.current = true;
+    setIsProcessing(true);
+    setRequestError(null);
     setRecognizedPreview(clean);
 
     const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -56,24 +68,73 @@ export default function VoiceView({
       timestamp: nowTime,
     };
 
-    const reply = voiceService.generateVoiceReply(clean);
-    setReplyPreview(reply);
-
-    const aiEntry: VoiceTranscriptEntry = {
-      id: `vt_${Date.now()}_a`,
-      speaker: 'darkyn',
-      text: reply,
-      timestamp: nowTime,
-    };
-
-    const updated = [...transcript, operatorEntry, aiEntry];
-    setTranscript(updated);
-    voiceService.saveTranscript(updated);
+    const withOperator = [...transcript, operatorEntry];
+    setTranscript(withOperator);
+    voiceService.saveTranscript(withOperator);
     onLogActivity(`Voice command: "${clean.slice(0, 32)}"`, 'Voice Command');
 
-    setTimeout(() => {
-      voice.speak(reply);
-    }, 450);
+    try {
+      let conversation = conversations[0];
+      let baseConversations = conversations;
+      if (!conversation) {
+        conversation = await conversationService.createConversation();
+        baseConversations = [conversation];
+        onConversationsChange(baseConversations);
+      }
+
+      const userMessage = chatService.buildUserMessage(conversation.id, clean);
+      const withUser = baseConversations.map((item) =>
+        item.id === conversation?.id
+          ? {
+              ...item,
+              messages: [...item.messages, userMessage],
+              preview: clean.slice(0, 72),
+              updatedAt: `Today · ${userMessage.timestamp}`,
+            }
+          : item
+      );
+      onConversationsChange(withUser);
+
+      const answer = await chatService.sendMessage(conversation.id, clean);
+      const assistantMessage: Message = {
+        id: `local_${Date.now()}_a`,
+        conversationId: conversation.id,
+        role: 'assistant',
+        content: answer,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      };
+      const updatedConversation = withUser.find((item) => item.id === conversation?.id);
+      if (updatedConversation) {
+        onConversationsChange([
+          {
+            ...updatedConversation,
+            messages: [...updatedConversation.messages, assistantMessage],
+            preview: answer.replace(/[#`*>\n]/g, ' ').trim().slice(0, 72),
+          },
+          ...withUser.filter((item) => item.id !== conversation?.id),
+        ]);
+      }
+
+      const aiEntry: VoiceTranscriptEntry = {
+        id: `vt_${Date.now()}_a`,
+        speaker: 'darkyn',
+        text: answer,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      };
+      const updatedTranscript = [...withOperator, aiEntry];
+      setTranscript(updatedTranscript);
+      voiceService.saveTranscript(updatedTranscript);
+      setReplyPreview(answer);
+      voice.speak(answer);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to send voice message.';
+      setRequestError(message);
+      voice.setErrorMessage(message);
+      voice.setVoiceState('error');
+    } finally {
+      processingRef.current = false;
+      setIsProcessing(false);
+    }
   };
 
   const voice = useVoiceAssistant({
@@ -86,14 +147,12 @@ export default function VoiceView({
 
   const activeOrbState: VoiceState = previewStateOverride || voice.voiceState;
 
-  const triggerSimulatedVoicePrompt = (phrase: string) => {
+  const triggerVoicePrompt = (phrase: string) => {
+    if (processingRef.current) return;
     setPreviewStateOverride(null);
     voice.setErrorMessage(null);
     voice.setVoiceState('processing');
-    setRecognizedPreview(phrase);
-    setTimeout(() => {
-      handleProcessSpokenText(phrase);
-    }, 550);
+    void handleProcessSpokenText(phrase);
   };
 
   const handleClearTranscript = () => {
@@ -117,7 +176,7 @@ export default function VoiceView({
             <span className="text-[10px] font-mono tracking-[0.25em] uppercase text-slate-400">
               {voice.isRecognitionSupported
                 ? `Browser Speech API · May use network (${voice.permissionState})`
-                : 'Speech API Unavailable · Simulation Mode'}
+                : 'Speech API Unavailable · Use quick text prompts'}
             </span>
 
             {/* Visual State Preview Switcher */}
@@ -187,10 +246,10 @@ export default function VoiceView({
             )}
           </div>
 
-          {voice.errorMessage && (
+          {(requestError || voice.errorMessage) && (
             <div className="w-full p-3 rounded-lg bg-red-950/35 border border-red-900/40 text-xs font-mono text-red-300 flex items-center gap-2">
               <AlertTriangle size={14} className="shrink-0" />
-              <span>{voice.errorMessage}</span>
+              <span>{requestError || voice.errorMessage}</span>
             </div>
           )}
 
@@ -216,17 +275,18 @@ export default function VoiceView({
             </div>
           </div>
 
-          {/* Quick Simulated Voice Prompts */}
+          {/* Quick prompts use the same backend chat path as recognized speech. */}
           <div className="w-full space-y-2 pt-2 border-t border-white/10">
             <div className="text-[10px] font-mono text-slate-500 uppercase tracking-wider">
-              Simulated Voice Commands
+              Quick Voice Prompts
             </div>
             <div className="flex flex-wrap gap-2">
               {QUICK_VOICE_COMMANDS.map((cmd) => (
                 <button
                   key={cmd}
                   type="button"
-                  onClick={() => triggerSimulatedVoicePrompt(cmd)}
+                  disabled={isProcessing}
+                  onClick={() => triggerVoicePrompt(cmd)}
                   className="px-3 py-1.5 rounded-md bg-black/45 hover:bg-white/10 border border-white/10 hover:border-white/25 text-xs text-slate-300 hover:text-white transition-colors cursor-pointer"
                 >
                   "{cmd}"

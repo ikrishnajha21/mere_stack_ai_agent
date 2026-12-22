@@ -72,6 +72,14 @@ export interface Memory {
   pinned: boolean;
 }
 
+export interface MemorySuggestion {
+  id: string;
+  content: string;
+  category: MemoryCategory;
+  sourceConversationId: string | null;
+  createdAt: string;
+}
+
 export type DocumentProcessingStatus = 'Uploaded' | 'Processing' | 'Indexed' | 'Failed';
 
 export interface Document {

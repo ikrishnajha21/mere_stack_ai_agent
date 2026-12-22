@@ -7,12 +7,12 @@ import {
   Plus,
   Search,
   Send,
-  Square,
   Trash2,
   X,
 } from 'lucide-react';
 import { Conversation, ConversationCategory, Message, MessageAttachment } from '../../types';
 import { chatService } from '../../services/chatService';
+import { conversationService } from '../../services/conversationService';
 import { formatBytes } from '../../services/documentService';
 import { useVoiceAssistant } from '../../hooks/useVoiceAssistant';
 import DarkynOrb from '../shared/DarkynOrb';
@@ -50,18 +50,19 @@ export default function AssistantView({
   onConversationsChange,
   onLogActivity,
 }: AssistantViewProps) {
-  const [selectedId, setSelectedId] = useState<string | null>(
-    conversations[0]?.id || null
-  );
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<'All' | ConversationCategory>('All');
   const [inputText, setInputText] = useState('');
   const [pendingAttachments, setPendingAttachments] = useState<MessageAttachment[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
-  const [streamingContent, setStreamingContent] = useState('');
-  const [streamingTargetId, setStreamingTargetId] = useState<string | null>(null);
-
-  const streamTimerRef = useRef<number | null>(null);
+  const [isCreatingConversation, setIsCreatingConversation] = useState(false);
+  const [loadingConversation, setLoadingConversation] = useState(false);
+  const [requestError, setRequestError] = useState<string | null>(null);
+  const sendingRef = useRef(false);
+  const creatingConversationRef = useRef(false);
+  const selectionRequestRef = useRef(0);
+  const voiceSubmitRef = useRef<(text: string) => void>(() => {});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -71,7 +72,7 @@ export default function AssistantView({
     speechRate: 1,
     volume: 0.9,
     onFinalTranscript: (spoken) => {
-      setInputText((prev) => (prev ? `${prev} ${spoken}` : spoken));
+      voiceSubmitRef.current(spoken);
     },
   });
 
@@ -93,180 +94,10 @@ export default function AssistantView({
   }, [conversations, searchQuery, selectedCategory]);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [activeConversation?.messages.length, streamingContent]);
-
-  useEffect(() => {
-    return () => {
-      if (streamTimerRef.current !== null) {
-        window.clearInterval(streamTimerRef.current);
-      }
-    };
-  }, []);
-
-  const stopStreaming = () => {
-    if (streamTimerRef.current !== null) {
-      window.clearInterval(streamTimerRef.current);
-      streamTimerRef.current = null;
+    if (activeConversation?.messages.length) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-    if (isStreaming && streamingTargetId && streamingContent) {
-      const updated = conversations.map((c) => {
-        if (c.id !== streamingTargetId) return c;
-        const partialMsg: Message = {
-          id: `msg_${Date.now()}_a`,
-          conversationId: c.id,
-          role: 'assistant',
-          content: `${streamingContent}\n\n*(Generation stopped by operator)*`,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          feedback: null,
-        };
-        return {
-          ...c,
-          messages: [...c.messages, partialMsg],
-          preview: streamingContent.slice(0, 72),
-        };
-      });
-      chatService.saveConversations(updated);
-      onConversationsChange(updated);
-    }
-    setIsStreaming(false);
-    setStreamingContent('');
-    setStreamingTargetId(null);
-  };
-
-  const handleNewConversation = () => {
-    if (isStreaming) stopStreaming();
-    const conv = chatService.createConversation(
-      selectedCategory === 'All' ? 'General' : selectedCategory,
-      'New Session'
-    );
-    const updated = [conv, ...conversations];
-    onConversationsChange(updated);
-    setSelectedId(conv.id);
-    onLogActivity('Started a new AI Assistant session', 'AI Assistant');
-  };
-
-  const handleDeleteConversation = (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (isStreaming && streamingTargetId === id) stopStreaming();
-    const updated = chatService.deleteConversation(id);
-    onConversationsChange(updated);
-    if (selectedId === id) {
-      setSelectedId(updated[0]?.id || null);
-    }
-  };
-
-  const handleClearConversation = () => {
-    if (!activeConversation) return;
-    if (isStreaming) stopStreaming();
-    const updated = chatService.clearConversationMessages(activeConversation.id);
-    onConversationsChange(updated);
-  };
-
-  const runSimulatedStream = (
-    targetConvId: string,
-    baseConversations: Conversation[],
-    promptText: string,
-    attachments?: MessageAttachment[]
-  ) => {
-    const fullMessage = chatService.buildAssistantMessage(targetConvId, promptText, attachments);
-    const tokens = fullMessage.content.split(' ');
-    let cursor = 0;
-
-    setIsStreaming(true);
-    setStreamingTargetId(targetConvId);
-    setStreamingContent('');
-
-    streamTimerRef.current = window.setInterval(() => {
-      cursor = Math.min(tokens.length, cursor + 3);
-      const nextText = tokens.slice(0, cursor).join(' ');
-      setStreamingContent(nextText);
-
-      if (cursor >= tokens.length) {
-        if (streamTimerRef.current !== null) {
-          window.clearInterval(streamTimerRef.current);
-          streamTimerRef.current = null;
-        }
-        const finalized = baseConversations.map((c) =>
-          c.id === targetConvId
-            ? {
-                ...c,
-                messages: [...c.messages, fullMessage],
-                preview: fullMessage.content.replace(/[#`*>\n]/g, ' ').trim().slice(0, 72),
-                updatedAt: `Today · ${fullMessage.timestamp}`,
-              }
-            : c
-        );
-        chatService.saveConversations(finalized);
-        onConversationsChange(finalized);
-        setIsStreaming(false);
-        setStreamingContent('');
-        setStreamingTargetId(null);
-      }
-    }, 35);
-  };
-
-  const handleSend = (overridePrompt?: string) => {
-    const text = (overridePrompt ?? inputText).trim();
-    if ((!text && pendingAttachments.length === 0) || isStreaming) return;
-
-    let targetConv = activeConversation;
-    let workingConversations = [...conversations];
-
-    if (!targetConv) {
-      const title = text.slice(0, 40) || 'New Session';
-      targetConv = chatService.createConversation('General', title);
-      workingConversations = [targetConv, ...workingConversations];
-      setSelectedId(targetConv.id);
-    }
-
-    const userMsg = chatService.buildUserMessage(
-      targetConv.id,
-      text || 'Analyze attached file(s).',
-      pendingAttachments.length > 0 ? pendingAttachments : undefined
-    );
-
-    const isFirstMessage = targetConv.messages.length === 0;
-    const withUser = workingConversations.map((c) =>
-      c.id === targetConv!.id
-        ? {
-            ...c,
-            title: isFirstMessage && text ? text.slice(0, 42) : c.title,
-            messages: [...c.messages, userMsg],
-            updatedAt: `Today · ${userMsg.timestamp}`,
-          }
-        : c
-    );
-
-    chatService.saveConversations(withUser);
-    onConversationsChange(withUser);
-    onLogActivity(`Conversation: "${(text || 'Attachment').slice(0, 36)}"`, 'AI Assistant');
-
-    const sentAttachments = [...pendingAttachments];
-    setInputText('');
-    setPendingAttachments([]);
-
-    runSimulatedStream(targetConv.id, withUser, userMsg.content, sentAttachments);
-  };
-
-  const handleRegenerate = () => {
-    if (!activeConversation || isStreaming) return;
-    const msgs = [...activeConversation.messages];
-    const lastMsg = msgs[msgs.length - 1];
-    if (!lastMsg || lastMsg.role !== 'assistant') return;
-
-    const trimmedMsgs = msgs.slice(0, -1);
-    const lastUser = [...trimmedMsgs].reverse().find((m) => m.role === 'user');
-    const promptText = lastUser?.content || 'Summarize previous response';
-
-    const updated = conversations.map((c) =>
-      c.id === activeConversation.id ? { ...c, messages: trimmedMsgs } : c
-    );
-    chatService.saveConversations(updated);
-    onConversationsChange(updated);
-
-    runSimulatedStream(activeConversation.id, updated, promptText, lastUser?.attachments);
-  };
+  }, [activeConversation?.messages.length, isStreaming]);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -281,6 +112,143 @@ export default function AssistantView({
     e.target.value = '';
   };
 
+  const handleSelectConversation = async (id: string, conversationList = conversations) => {
+    setSelectedId(id);
+    setRequestError(null);
+    const requestId = ++selectionRequestRef.current;
+    setLoadingConversation(true);
+    try {
+      const loaded = await conversationService.getConversation(id);
+      if (requestId !== selectionRequestRef.current) return;
+      onConversationsChange(
+        conversationList.map((conversation) =>
+          conversation.id === id ? loaded : conversation
+        )
+      );
+    } catch (error) {
+      if (requestId === selectionRequestRef.current) {
+        setRequestError(error instanceof Error ? error.message : 'Unable to load conversation.');
+      }
+    } finally {
+      if (requestId === selectionRequestRef.current) setLoadingConversation(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!selectedId && conversations.length > 0) {
+      void handleSelectConversation(conversations[0].id);
+    }
+  }, [conversations, selectedId]);
+
+  const handleNewConversation = async () => {
+    if (creatingConversationRef.current || isStreaming) return;
+    creatingConversationRef.current = true;
+    setIsCreatingConversation(true);
+    setRequestError(null);
+    try {
+      const conversation = await conversationService.createConversation();
+      onConversationsChange([conversation, ...conversations]);
+      setSelectedId(conversation.id);
+      onLogActivity('Started a new AI Assistant session', 'AI Assistant');
+    } catch (error) {
+      setRequestError(error instanceof Error ? error.message : 'Unable to create conversation.');
+    } finally {
+      creatingConversationRef.current = false;
+      setIsCreatingConversation(false);
+    }
+  };
+
+  const handleDeleteConversation = async (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (isStreaming) return;
+    setRequestError(null);
+    try {
+      await conversationService.deleteConversation(id);
+      const updated = conversations.filter((conversation) => conversation.id !== id);
+      onConversationsChange(updated);
+      if (selectedId === id) {
+        setSelectedId(null);
+        if (updated[0]) void handleSelectConversation(updated[0].id, updated);
+      }
+    } catch (error) {
+      setRequestError(error instanceof Error ? error.message : 'Unable to delete conversation.');
+    }
+  };
+
+  const handleSend = async (overridePrompt?: string) => {
+    const text = (overridePrompt ?? inputText).trim();
+    if (
+      sendingRef.current ||
+      creatingConversationRef.current ||
+      loadingConversation ||
+      (!text && pendingAttachments.length === 0)
+    ) return;
+    if (pendingAttachments.length > 0) {
+      setRequestError('The backend chat endpoint accepts text only. Remove attachments before sending.');
+      return;
+    }
+    if (!text) return;
+
+    sendingRef.current = true;
+    setIsStreaming(true);
+    setRequestError(null);
+    try {
+      let targetConversation = activeConversation;
+      let baseConversations = conversations;
+      if (!targetConversation) {
+        targetConversation = await conversationService.createConversation();
+        baseConversations = [targetConversation, ...conversations];
+        onConversationsChange(baseConversations);
+        setSelectedId(targetConversation.id);
+      }
+
+      const userMessage = chatService.buildUserMessage(targetConversation.id, text);
+      const withUser = baseConversations.map((conversation) =>
+        conversation.id === targetConversation?.id
+          ? {
+              ...conversation,
+              messages: [...conversation.messages, userMessage],
+              preview: text.slice(0, 72),
+              updatedAt: `Today · ${userMessage.timestamp}`,
+            }
+          : conversation
+      );
+      onConversationsChange(withUser);
+      setInputText('');
+      onLogActivity(`Conversation: "${text.slice(0, 36)}"`, 'AI Assistant');
+
+      const answer = await chatService.sendMessage(targetConversation.id, text);
+      const assistantMessage: Message = {
+        id: `local_${Date.now()}_a`,
+        conversationId: targetConversation.id,
+        role: 'assistant',
+        content: answer,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        feedback: null,
+      };
+      onConversationsChange(
+        withUser.map((conversation) =>
+          conversation.id === targetConversation?.id
+            ? {
+                ...conversation,
+                messages: [...conversation.messages, assistantMessage],
+                preview: answer.replace(/[#`*>\n]/g, ' ').trim().slice(0, 72),
+              }
+            : conversation
+        )
+      );
+    } catch (error) {
+      setRequestError(error instanceof Error ? error.message : 'Unable to send message.');
+    } finally {
+      sendingRef.current = false;
+      setIsStreaming(false);
+    }
+  };
+
+  voiceSubmitRef.current = (text) => {
+    void handleSend(text);
+  };
+
   const lastAssistantId = useMemo(() => {
     if (!activeConversation) return null;
     const found = [...activeConversation.messages].reverse().find((m) => m.role === 'assistant');
@@ -293,7 +261,12 @@ export default function AssistantView({
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 min-h-[calc(100vh-8.5rem)]">
       {/* Conversation Sidebar */}
       <aside className="lg:col-span-4 xl:col-span-3 rounded-xl bg-black/60 backdrop-blur-lg border border-white/10 p-4 flex flex-col gap-3.5 max-h-[380px] lg:max-h-[calc(100vh-8.5rem)]">
-        <NSButton variant="primary" onClick={handleNewConversation} className="w-full">
+        <NSButton
+          variant="primary"
+          onClick={handleNewConversation}
+          disabled={isStreaming || isCreatingConversation}
+          className="w-full"
+        >
           <Plus size={14} />
           <span>New Conversation</span>
         </NSButton>
@@ -332,7 +305,7 @@ export default function AssistantView({
         <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
           {filteredConversations.length === 0 ? (
             <div className="py-8 text-center text-xs font-mono text-slate-500">
-              No matching sessions.
+              {conversations.length ? 'No matching sessions.' : 'No conversations yet. Start a new session.'}
             </div>
           ) : (
             filteredConversations.map((conv) => {
@@ -340,7 +313,7 @@ export default function AssistantView({
               return (
                 <div
                   key={conv.id}
-                  onClick={() => setSelectedId(conv.id)}
+                  onClick={() => void handleSelectConversation(conv.id)}
                   className={`group p-3 rounded-lg border transition-all cursor-pointer ${
                     isSelected
                       ? 'bg-white/10 border-white/25'
@@ -358,6 +331,7 @@ export default function AssistantView({
                     <button
                       type="button"
                       onClick={(e) => handleDeleteConversation(conv.id, e)}
+                      disabled={isStreaming}
                       className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-red-400 transition-opacity cursor-pointer"
                       aria-label="Delete conversation"
                     >
@@ -387,7 +361,13 @@ export default function AssistantView({
           </div>
 
           {activeConversation && activeConversation.messages.length > 0 && (
-            <NSButton variant="ghost" size="sm" onClick={handleClearConversation}>
+            <NSButton
+              variant="ghost"
+              size="sm"
+              onClick={() =>
+                setRequestError('The backend does not provide an endpoint to clear messages from a conversation.')
+              }
+            >
               <Trash2 size={12} />
               <span>Clear</span>
             </NSButton>
@@ -396,7 +376,18 @@ export default function AssistantView({
 
         {/* Messages or Welcome State */}
         <div className="flex-1 overflow-y-auto p-5 md:p-6 space-y-5">
-          {showWelcomeScreen && !isStreaming ? (
+          {requestError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-red-900/50 bg-red-950/30 px-4 py-3 text-xs font-mono text-red-300"
+            >
+              {requestError}
+            </div>
+          )}
+          {loadingConversation && (
+            <div className="text-center text-xs font-mono text-slate-400">Loading conversation history...</div>
+          )}
+          {showWelcomeScreen && !isStreaming && !loadingConversation ? (
             <div className="h-full flex flex-col items-center justify-center text-center max-w-2xl mx-auto py-6 space-y-6">
               <DarkynOrb state="idle" size="md" label={`${assistantName || 'DARKYN'} STANDBY`} />
               <div className="space-y-1.5">
@@ -429,9 +420,9 @@ export default function AssistantView({
                     message={msg}
                     assistantName={assistantName}
                     isLastAssistant={msg.id === lastAssistantId}
-                    onRegenerate={handleRegenerate}
                     onFeedback={(fb) => {
-                      const updated = chatService.setMessageFeedback(
+                      const updated = chatService.updateMessageFeedback(
+                        conversations,
                         activeConversation.id,
                         msg.id,
                         fb
@@ -442,13 +433,13 @@ export default function AssistantView({
                 </React.Fragment>
               ))}
 
-              {isStreaming && streamingTargetId === activeConversation?.id && (
+              {isStreaming && activeConversation && (
                 <MessageBubble
                   message={{
-                    id: 'streaming_now',
+                    id: `loading_${activeConversation.id}`,
                     conversationId: activeConversation.id,
                     role: 'assistant',
-                    content: streamingContent,
+                    content: '',
                     timestamp: 'Now',
                     isStreaming: true,
                   }}
@@ -545,21 +536,14 @@ export default function AssistantView({
               className="flex-1 resize-none px-3.5 py-2.5 rounded-md bg-black/50 border border-white/10 focus:border-white/35 text-[13.5px] text-white placeholder-slate-500 outline-none max-h-36 transition-colors"
             />
 
-            {isStreaming ? (
-              <NSButton variant="danger" onClick={stopStreaming}>
-                <Square size={13} />
-                <span>Stop</span>
-              </NSButton>
-            ) : (
-              <NSButton
-                variant="primary"
-                onClick={() => handleSend()}
-                disabled={!inputText.trim() && pendingAttachments.length === 0}
-              >
-                <Send size={13} />
-                <span className="hidden sm:inline">Send</span>
-              </NSButton>
-            )}
+            <NSButton
+              variant="primary"
+              onClick={() => void handleSend()}
+              disabled={isStreaming || (!inputText.trim() && pendingAttachments.length === 0)}
+            >
+              <Send size={13} />
+              <span className="hidden sm:inline">{isStreaming ? 'Sending' : 'Send'}</span>
+            </NSButton>
           </div>
         </div>
       </section>

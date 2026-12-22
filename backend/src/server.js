@@ -7,6 +7,7 @@ const healthRoutes = require("./routes/healthRoutes");
 const conversationRoutes = require("./routes/conversationRoutes");
 const chatRoutes = require("./routes/chatRoutes");
 const memoryRoutes = require("./routes/memoryRoutes");
+const memorySuggestionRoutes = require("./routes/memorySuggestionRoutes");
 const app = express();
 
 // Middleware
@@ -46,6 +47,10 @@ app.use("/api/v1/chat", chatRoutes);
 // Start server
 app.use("/api/v1/conversations", conversationRoutes);
 app.use("/api/v1/memories", memoryRoutes);
+app.use(
+  "/api/v1/memory-suggestions",
+  memorySuggestionRoutes
+);
 connectDB();
 app.listen(PORT, () => {
   console.log("------------------------------------");

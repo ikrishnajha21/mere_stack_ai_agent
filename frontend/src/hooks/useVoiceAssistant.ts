@@ -144,7 +144,7 @@ export function useVoiceAssistant({
       setPermissionState('unsupported');
       setVoiceState('error');
       setErrorMessage(
-        'Browser SpeechRecognition is not supported in this browser. Use the quick simulated voice prompt controls below.'
+        'Browser SpeechRecognition is not supported in this browser. Use the quick voice prompts below.'
       );
       return;
     }
@@ -183,7 +183,7 @@ export function useVoiceAssistant({
       recognition.onerror = (event) => {
         if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
           setPermissionState('denied');
-          setErrorMessage('Microphone permission was denied. Enable microphone access or test with a simulated command.');
+          setErrorMessage('Microphone permission was denied. Enable microphone access or use a quick voice prompt.');
         } else if (event.error === 'no-speech') {
           setErrorMessage('No speech detected before timeout. Click Start Listening to try again.');
         } else {

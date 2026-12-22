@@ -40,16 +40,43 @@ const sendMessage = async (req, res) => {
       createdAt: 1,
     });
 
-    // Retrieve saved long-term memories
-const memories = await Memory.find()
-  .sort({
-    updatedAt: -1,
-  })
-  .limit(10);
+//     // Retrieve saved long-term memories
+// const memories = await Memory.find()
+//   .sort({
+//     updatedAt: -1,
+//   })
+//   .limit(10);
 
-  // Convert memories into readable context
-const memoryContext = memories
-  .map((memory) => `- ${memory.content}`)
+// Retrieve saved long-term memories
+const allMemories = await Memory.find();
+
+// Get words from the user's current message
+const questionWords = message
+  .toLowerCase()
+  .split(/\W+/)
+  .filter((word) => word.length > 2);
+
+// Calculate relevance score for each memory
+const relevantMemories = allMemories
+  .map((memory) => {
+    const memoryText = memory.content.toLowerCase();
+
+    const score = questionWords.filter((word) =>
+      memoryText.includes(word)
+    ).length;
+
+    return {
+      memory,
+      score,
+    };
+  })
+  .filter((item) => item.score > 0)
+  .sort((a, b) => b.score - a.score)
+  .slice(0, 10);
+
+// Convert relevant memories into readable context
+const memoryContext = relevantMemories
+  .map((item) => `- ${item.memory.content}`)
   .join("\n");
 
     // Prepare messages for Ollama
