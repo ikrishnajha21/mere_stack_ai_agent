@@ -38,24 +38,7 @@ export const DEFAULT_SETTINGS: AssistantSettings = {
   },
 };
 
-export const INITIAL_NOTIFICATIONS: NotificationItem[] = [
-  {
-    id: 'notif_01',
-    title: 'Action Approval Pending',
-    detail: '2 AI-proposed actions are awaiting operator review in Task Control.',
-    timestamp: 'Just now',
-    severity: 'warning',
-    read: false,
-  },
-  {
-    id: 'notif_02',
-    title: 'Local Prototype Session',
-    detail: 'Memory, voice, and document modules are running in local client storage.',
-    timestamp: '12m ago',
-    severity: 'info',
-    read: false,
-  },
-];
+export const INITIAL_NOTIFICATIONS: NotificationItem[] = [];
 
 export const INITIAL_ACTIVITY: ActivityFeedItem[] = [];
 

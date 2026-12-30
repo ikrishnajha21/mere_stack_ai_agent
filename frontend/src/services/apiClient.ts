@@ -50,7 +50,14 @@ export async function apiRequest<T>(
   }
 
   if (!response.ok) {
-    throw new ApiError(`The backend request failed (${response.status}).`);
+    const message =
+      typeof payload === 'object' &&
+      payload !== null &&
+      'message' in payload &&
+      typeof payload.message === 'string'
+        ? payload.message
+        : `The backend request failed (${response.status}).`;
+    throw new ApiError(message);
   }
 
   if (!payload || typeof payload !== 'object') {

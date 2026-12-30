@@ -246,7 +246,8 @@ export default function AssistantView({
   };
 
   voiceSubmitRef.current = (text) => {
-    void handleSend(text);
+    setInputText(text);
+    setRequestError(null);
   };
 
   const lastAssistantId = useMemo(() => {

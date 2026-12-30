@@ -69,9 +69,23 @@ Set-Location .\backend
 npm run dev
 ```
 
-Set the backend's MongoDB and Ollama configuration in its own `.env` file. Live microphone recognition uses the browser's SpeechRecognition implementation, which may rely on a browser-managed online service; recognized text and quick voice prompts use the same backend chat endpoint, and speech synthesis remains browser-based.
+Run the backend's isolated search and reminder-scheduling tests with `npm test` from the `backend` directory.
+
+Set the backend's MongoDB and Ollama configuration in its own `.env` file. Live microphone recognition uses the browser's SpeechRecognition implementation, which may rely on a browser-managed online service. The browser requests microphone access before listening. In the Voice view, recognized speech must be reviewed and explicitly sent or cancelled; in Assistant, it is placed in the editable message box rather than sent automatically. Both paths use the same backend chat endpoint as typed messages. Speech output uses the browser's available SpeechSynthesis voices and can be stopped, replayed, muted, or unmuted.
+
+SpeechRecognition and SpeechSynthesis support depends on the browser, device, and available system voices. Microphone access generally requires a secure context (HTTPS or localhost). Wake-word detection and continuous conversation are not implemented; the browser APIs used here do not provide a dependable, always-on wake-word feature.
 
 ## Architecture Notes
 
-- **Backend-integrated**: Conversations, chat messages, memories, and memory suggestions use the Express + MongoDB API through `src/services/apiClient.ts`.
-- **Local-only modules**: Settings, tasks, documents, web research samples, and UI-only memory tags/pin state remain in browser storage because the backend does not expose corresponding endpoints or fields.
+- **Backend-integrated**: Conversations, chat messages, memories, memory suggestions, and live web research use the Express API. Conversations and memories are stored in MongoDB; web search uses the configured backend search provider and Ollama for synthesis.
+- **Local-only modules**: Settings, documents, search history, saved research briefs, and UI-only memory tags/pin state remain in browser storage. Tasks, AI task proposals, and reminders use the backend API and MongoDB.
+
+### Live web research configuration
+
+The backend uses the Brave Search API. Copy `backend/.env.example` to `backend/.env` and set `BRAVE_SEARCH_API_KEY` there; never put the provider key in a `VITE_` variable or frontend source. Restart the backend after changing its environment. The frontend calls `POST /api/v1/search` with `{ "query": "..." }`. The endpoint returns provider search results and an Ollama-generated summary when available. If Ollama is unavailable, the source results are still returned with a clear summary error.
+
+Search results contain provider titles, URLs, descriptions, and a provider-reported page date when available. The AI summary is generated from those descriptions; it does not fetch or scrape full webpages. Follow source links to verify claims and consult the original pages for context.
+
+### Tasks and reminders
+
+Tasks are stored through `/api/v1/tasks`; AI-generated tasks remain proposals until explicitly approved in Task Control. Reminders are stored through `/api/v1/reminders`. The backend scheduler polls due reminders while MongoDB is connected and saves each delivery as a notification. After a restart, overdue one-time reminders are delivered once; recurring reminders deliver one overdue occurrence and then advance to the next future occurrence in their saved IANA time zone. Failed deliveries retry with a delay and become visibly failed after five attempts. Task Control polls for saved notifications every 30 seconds while open; notifications remain in MongoDB until acknowledged, so missed deliveries appear when the view is opened again. These are in-app notifications, not OS push or email. The scheduler requires the backend process to remain running; use a process manager for deployment.

@@ -70,6 +70,10 @@ export function useVoiceAssistant({
   const [isSpeaking, setIsSpeaking] = useState(false);
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const permissionStreamRef = useRef<MediaStream | null>(null);
+  const startingRef = useRef(false);
+  const mountedRef = useRef(false);
+  const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const onFinalRef = useRef(onFinalTranscript);
   onFinalRef.current = onFinalTranscript;
 
@@ -78,21 +82,30 @@ export function useVoiceAssistant({
   const isSynthesisSupported = typeof window !== 'undefined' && 'speechSynthesis' in window;
 
   useEffect(() => {
+    let active = true;
+    let permissionStatus: PermissionStatus | undefined;
+
     if (!isRecognitionSupported) {
       setPermissionState('unsupported');
     } else if (navigator.permissions && navigator.permissions.query) {
       navigator.permissions
         .query({ name: 'microphone' as PermissionName })
         .then((status) => {
+          if (!active) return;
+          permissionStatus = status;
           setPermissionState(status.state as MicPermissionState);
           status.onchange = () => {
-            setPermissionState(status.state as MicPermissionState);
+            if (active) setPermissionState(status.state as MicPermissionState);
           };
         })
         .catch(() => {
-          setPermissionState('prompt');
+          if (active) setPermissionState('prompt');
         });
     }
+    return () => {
+      active = false;
+      if (permissionStatus) permissionStatus.onchange = null;
+    };
   }, [isRecognitionSupported]);
 
   useEffect(() => {
@@ -109,33 +122,46 @@ export function useVoiceAssistant({
   }, [isSynthesisSupported]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (recognitionRef.current) {
         try {
           recognitionRef.current.abort();
-        } catch {
-          // ignore cleanup
+        } catch (error) {
+          console.error('Unable to abort speech recognition during cleanup:', error);
         }
       }
+      permissionStreamRef.current?.getTracks().forEach((track) => track.stop());
       if (isSynthesisSupported) {
+        utteranceRef.current = null;
         window.speechSynthesis.cancel();
       }
     };
   }, [isSynthesisSupported]);
 
   const stopListening = useCallback(() => {
+    permissionStreamRef.current?.getTracks().forEach((track) => track.stop());
+    permissionStreamRef.current = null;
     if (recognitionRef.current) {
       try {
         recognitionRef.current.stop();
       } catch {
-        // ignore stop errors
+        setVoiceState('error');
+        setErrorMessage('Unable to stop speech recognition.');
       }
     }
   }, []);
 
-  const startListening = useCallback(() => {
+  const startListening = useCallback(async () => {
+    if (startingRef.current) return;
     setErrorMessage(null);
     setInterimTranscript('');
+    if (isSynthesisSupported) {
+      window.speechSynthesis.cancel();
+      utteranceRef.current = null;
+      setIsSpeaking(false);
+    }
 
     if (!win) return;
     const RecognitionCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
@@ -149,9 +175,25 @@ export function useVoiceAssistant({
       return;
     }
 
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setVoiceState('error');
+      setErrorMessage(
+        'Microphone access is unavailable. Use a supported browser in a secure context or enter text instead.'
+      );
+      return;
+    }
+
+    startingRef.current = true;
     try {
       if (recognitionRef.current) {
         recognitionRef.current.abort();
+      }
+      permissionStreamRef.current?.getTracks().forEach((track) => track.stop());
+      permissionStreamRef.current = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mountedRef.current) {
+        permissionStreamRef.current.getTracks().forEach((track) => track.stop());
+        permissionStreamRef.current = null;
+        return;
       }
 
       const recognition = new RecognitionCtor();
@@ -162,11 +204,13 @@ export function useVoiceAssistant({
       let capturedFinal = '';
 
       recognition.onstart = () => {
+        if (!mountedRef.current) return;
         setPermissionState('granted');
         setVoiceState('listening');
       };
 
       recognition.onresult = (event) => {
+        if (!mountedRef.current) return;
         let interim = '';
         for (let i = event.resultIndex; i < event.results.length; i++) {
           const result = event.results[i];
@@ -181,11 +225,20 @@ export function useVoiceAssistant({
       };
 
       recognition.onerror = (event) => {
+        permissionStreamRef.current?.getTracks().forEach((track) => track.stop());
+        permissionStreamRef.current = null;
+        if (!mountedRef.current) return;
         if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
           setPermissionState('denied');
-          setErrorMessage('Microphone permission was denied. Enable microphone access or use a quick voice prompt.');
+          setErrorMessage('Microphone permission was denied. Enable access in your browser settings or enter text instead.');
         } else if (event.error === 'no-speech') {
           setErrorMessage('No speech detected before timeout. Click Start Listening to try again.');
+        } else if (event.error === 'audio-capture') {
+          setErrorMessage('No usable microphone was found. Connect a microphone or enter text instead.');
+        } else if (event.error === 'network') {
+          setErrorMessage('The browser speech service is unavailable. Try again or enter text instead.');
+        } else if (event.error === 'aborted') {
+          return;
         } else {
           setErrorMessage(`Speech capture error: ${event.error}.`);
         }
@@ -193,9 +246,13 @@ export function useVoiceAssistant({
       };
 
       recognition.onend = () => {
+        permissionStreamRef.current?.getTracks().forEach((track) => track.stop());
+        permissionStreamRef.current = null;
+        if (recognitionRef.current === recognition) recognitionRef.current = null;
+        if (!mountedRef.current) return;
         const finalClean = capturedFinal.trim();
         if (finalClean) {
-          setVoiceState('processing');
+          setVoiceState('idle');
           onFinalRef.current?.(finalClean);
         } else {
           setVoiceState((prev) => (prev === 'error' ? 'error' : 'idle'));
@@ -204,16 +261,29 @@ export function useVoiceAssistant({
 
       recognitionRef.current = recognition;
       recognition.start();
-    } catch {
+    } catch (error) {
+      permissionStreamRef.current?.getTracks().forEach((track) => track.stop());
+      permissionStreamRef.current = null;
+      if (!mountedRef.current) return;
       setVoiceState('error');
-      setErrorMessage('Unable to start browser speech recognition.');
+      if (error instanceof DOMException && error.name === 'NotAllowedError') {
+        setPermissionState('denied');
+        setErrorMessage('Microphone permission was denied. Enable access in your browser settings or enter text instead.');
+      } else if (error instanceof DOMException && error.name === 'NotFoundError') {
+        setErrorMessage('No microphone was found. Connect a microphone or enter text instead.');
+      } else {
+        setErrorMessage('Unable to start browser speech recognition. Check microphone access and try again.');
+      }
+    } finally {
+      startingRef.current = false;
     }
-  }, [language, win]);
+  }, [isSynthesisSupported, language, win]);
 
   const stopSpeaking = useCallback(() => {
     if (isSynthesisSupported) {
       window.speechSynthesis.cancel();
     }
+    utteranceRef.current = null;
     setIsSpeaking(false);
     setVoiceState('idle');
   }, [isSynthesisSupported]);
@@ -221,40 +291,60 @@ export function useVoiceAssistant({
   const speak = useCallback(
     (text: string) => {
       if (!isSynthesisSupported) {
-        setVoiceState('speaking');
-        setIsSpeaking(true);
-        setTimeout(() => {
-          setIsSpeaking(false);
-          setVoiceState('idle');
-        }, 2200);
+        setVoiceState('error');
+        setErrorMessage('Speech synthesis is not supported in this browser.');
         return;
       }
 
+      const cleanText = text.trim();
+      if (!cleanText) return;
+
       window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
+      const utterance = new SpeechSynthesisUtterance(cleanText);
       utterance.lang = language || 'en-US';
       utterance.rate = speechRate;
       utterance.volume = volume;
 
       if (voiceName && voiceName !== 'System Default') {
         const match = availableVoices.find((v) => v.name === voiceName);
-        if (match) utterance.voice = match;
+        if (!match) {
+          setVoiceState('error');
+          setIsSpeaking(false);
+          setErrorMessage(`The selected speech voice "${voiceName}" is unavailable. Choose another voice.`);
+          return;
+        }
+        utterance.voice = match;
       }
 
+      utteranceRef.current = utterance;
       utterance.onstart = () => {
+        if (utteranceRef.current !== utterance) return;
+        setErrorMessage(null);
         setIsSpeaking(true);
         setVoiceState('speaking');
       };
       utterance.onend = () => {
+        if (utteranceRef.current !== utterance) return;
+        utteranceRef.current = null;
         setIsSpeaking(false);
         setVoiceState('idle');
       };
-      utterance.onerror = () => {
+      utterance.onerror = (event) => {
+        if (utteranceRef.current !== utterance) return;
+        utteranceRef.current = null;
         setIsSpeaking(false);
-        setVoiceState('idle');
+        setVoiceState('error');
+        setErrorMessage(`Speech playback failed: ${event.error}.`);
       };
 
-      window.speechSynthesis.speak(utterance);
+      try {
+        window.speechSynthesis.speak(utterance);
+      } catch {
+        utteranceRef.current = null;
+        setIsSpeaking(false);
+        setVoiceState('error');
+        setErrorMessage('Unable to start speech playback in this browser.');
+      }
     },
     [availableVoices, isSynthesisSupported, language, speechRate, voiceName, volume]
   );

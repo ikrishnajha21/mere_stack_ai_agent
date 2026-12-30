@@ -8,6 +8,10 @@ const conversationRoutes = require("./routes/conversationRoutes");
 const chatRoutes = require("./routes/chatRoutes");
 const memoryRoutes = require("./routes/memoryRoutes");
 const memorySuggestionRoutes = require("./routes/memorySuggestionRoutes");
+const searchRoutes = require("./routes/searchRoutes");
+const taskRoutes = require("./routes/taskRoutes");
+const reminderRoutes = require("./routes/reminderRoutes");
+const { startReminderScheduler } = require("./services/reminderScheduler");
 const app = express();
 
 // Middleware
@@ -51,7 +55,10 @@ app.use(
   "/api/v1/memory-suggestions",
   memorySuggestionRoutes
 );
-connectDB();
+app.use("/api/v1/search", searchRoutes);
+app.use("/api/v1/tasks", taskRoutes);
+app.use("/api/v1/reminders", reminderRoutes);
+connectDB().then(() => startReminderScheduler());
 app.listen(PORT, () => {
   console.log("------------------------------------");
   console.log("       NIGHT SHIELD BACKEND");

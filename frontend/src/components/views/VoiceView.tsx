@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { AlertTriangle, Mic, MicOff, Play, Square, Trash2 } from 'lucide-react';
+import { AlertTriangle, Mic, MicOff, Play, Square, Trash2, Volume2, VolumeX } from 'lucide-react';
 import { AssistantSettings, Conversation, Message, VoiceState, VoiceTranscriptEntry } from '../../types';
 import { voiceService } from '../../services/voiceService';
 import { chatService } from '../../services/chatService';
@@ -46,19 +46,24 @@ export default function VoiceView({
     voiceService.getTranscript()
   );
   const [recognizedPreview, setRecognizedPreview] = useState('');
+  const [hasPendingTranscript, setHasPendingTranscript] = useState(false);
   const [replyPreview, setReplyPreview] = useState('');
   const [previewStateOverride, setPreviewStateOverride] = useState<VoiceState | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
   const processingRef = useRef(false);
+  const lastAudibleVolumeRef = useRef(voiceSettings.volume || 0.9);
+  if (voiceSettings.volume > 0) lastAudibleVolumeRef.current = voiceSettings.volume;
 
   const handleProcessSpokenText = async (spokenText: string) => {
     const clean = spokenText.trim();
     if (!clean || processingRef.current) return;
     processingRef.current = true;
     setIsProcessing(true);
+    setHasPendingTranscript(false);
     setRequestError(null);
     setRecognizedPreview(clean);
+    voice.setVoiceState('processing');
 
     const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const operatorEntry: VoiceTranscriptEntry = {
@@ -142,7 +147,11 @@ export default function VoiceView({
     voiceName: voiceSettings.voiceName,
     speechRate: voiceSettings.speechRate,
     volume: voiceSettings.volume,
-    onFinalTranscript: handleProcessSpokenText,
+    onFinalTranscript: (text) => {
+      setRecognizedPreview(text);
+      setHasPendingTranscript(true);
+      setRequestError(null);
+    },
   });
 
   const activeOrbState: VoiceState = previewStateOverride || voice.voiceState;
@@ -156,9 +165,12 @@ export default function VoiceView({
   };
 
   const handleClearTranscript = () => {
+    voice.stopListening();
+    voice.stopSpeaking();
     const reset = voiceService.clearTranscript();
     setTranscript(reset);
     setRecognizedPreview('');
+    setHasPendingTranscript(false);
     setReplyPreview('');
   };
 
@@ -244,6 +256,19 @@ export default function VoiceView({
                 </NSButton>
               )
             )}
+
+            <NSButton
+              variant="secondary"
+              onClick={() =>
+                onUpdateVoiceSettings({
+                  volume: voiceSettings.volume > 0 ? 0 : lastAudibleVolumeRef.current,
+                })
+              }
+              aria-label={voiceSettings.volume > 0 ? 'Mute speech' : 'Unmute speech'}
+            >
+              {voiceSettings.volume > 0 ? <Volume2 size={14} /> : <VolumeX size={14} />}
+              <span>{voiceSettings.volume > 0 ? 'Mute' : 'Unmute'}</span>
+            </NSButton>
           </div>
 
           {(requestError || voice.errorMessage) && (
@@ -264,6 +289,31 @@ export default function VoiceView({
                   recognizedPreview ||
                   'Awaiting voice input...'}
               </p>
+              {hasPendingTranscript && (
+                <div className="flex items-center gap-2 pt-2">
+                  <NSButton
+                    variant="primary"
+                    size="sm"
+                    disabled={isProcessing}
+                    onClick={() => void handleProcessSpokenText(recognizedPreview)}
+                  >
+                    <Mic size={12} />
+                    <span>Send to DARKYN</span>
+                  </NSButton>
+                  <NSButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={isProcessing}
+                    onClick={() => {
+                      setHasPendingTranscript(false);
+                      setRecognizedPreview('');
+                      voice.setInterimTranscript('');
+                    }}
+                  >
+                    <span>Cancel</span>
+                  </NSButton>
+                </div>
+              )}
             </div>
             <div className="p-3.5 rounded-lg bg-black/45 border border-white/10 space-y-1">
               <div className="text-[10px] font-mono text-blue-200 uppercase tracking-wider">

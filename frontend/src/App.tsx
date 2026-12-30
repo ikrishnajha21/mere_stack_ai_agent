@@ -56,14 +56,15 @@ export default function App() {
   const [isLightningActive, setIsLightningActive] = useState(false);
   const [flashIntensity, setFlashIntensity] = useState(0);
 
-  // Backend-backed conversation state; unrelated modules remain browser-local.
+  // Conversations and tasks load from the backend; settings and documents remain browser-local.
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [conversationLoadError, setConversationLoadError] = useState<string | null>(null);
   const [memories, setMemories] = useState<Memory[]>([]);
   const [documents, setDocuments] = useState<Document[]>(() =>
     documentService.listDocuments()
   );
-  const [tasks, setTasks] = useState<Task[]>(() => taskService.listTasks());
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [taskLoadError, setTaskLoadError] = useState<string | null>(null);
   const [settings, setSettings] = useState<AssistantSettings>(() =>
     settingsService.getSettings()
   );
@@ -96,6 +97,24 @@ export default function App() {
         setConversationLoadError(
           error instanceof Error ? error.message : 'Unable to load conversations.'
         );
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    taskService
+      .listTasks()
+      .then((loaded) => {
+        if (!active) return;
+        setTasks(loaded);
+        setTaskLoadError(null);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setTaskLoadError(error instanceof Error ? error.message : 'Unable to load tasks.');
       });
     return () => {
       active = false;
@@ -355,6 +374,14 @@ export default function App() {
                   {conversationLoadError}
                 </div>
               )}
+              {taskLoadError && (
+                <div
+                  role="alert"
+                  className="mx-5 mt-4 rounded-lg border border-red-900/50 bg-red-950/30 px-4 py-3 text-xs font-mono text-red-300"
+                >
+                  {taskLoadError}
+                </div>
+              )}
 
               <main className={`flex-1 ${densityPadding} max-w-[1440px] w-full mx-auto`}>
                 <AnimatePresence mode="wait">
@@ -424,9 +451,11 @@ export default function App() {
                       <TaskControlView
                         assistantName={settings.general.assistantName}
                         tasks={tasks}
-                        onTasksChange={setTasks}
+                        onTasksChange={(updated) => {
+                          setTasks(updated);
+                          setTaskLoadError(null);
+                        }}
                         requireApproval={settings.privacy.requireActionApproval}
-                        onNavigate={setActiveNav}
                         onLogActivity={handleLogActivity}
                       />
                     )}

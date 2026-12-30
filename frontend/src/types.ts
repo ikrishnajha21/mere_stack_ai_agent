@@ -103,8 +103,6 @@ export interface SearchResult {
   description: string;
   url: string;
   publishedAt?: string;
-  category: string;
-  relevanceScore: number;
 }
 
 export interface ResearchBrief {
@@ -131,27 +129,29 @@ export interface Task {
   createdAt: string;
 }
 
-export type AIActionStatus = 'Awaiting Approval' | 'Approved & Executed' | 'Cancelled';
+export type TaskRecurrence = 'none' | 'daily' | 'weekly';
+export type ReminderStatus = 'pending' | 'processing' | 'delivered' | 'cancelled' | 'failed';
 
-export interface AIAction {
+export interface Reminder {
   id: string;
-  userRequest: string;
-  assistantProposal: string;
-  requestedAction: string;
-  description: string;
-  target: string;
-  targetNav?: NavSection;
-  riskLevel: 'Low' | 'Moderate' | 'Elevated';
-  status: AIActionStatus;
-  timestamp: string;
+  taskId: string;
+  taskTitle: string;
+  message: string;
+  scheduledAt: string;
+  timeZone: string;
+  recurrence: TaskRecurrence;
+  status: ReminderStatus;
+  lastDeliveredAt: string | null;
 }
 
-export interface ActionHistoryItem {
+export interface ReminderNotification {
   id: string;
-  actionName: string;
-  timestamp: string;
-  status: 'Executed' | 'Cancelled' | 'Queued';
-  approvalState: 'Approved by Operator' | 'Declined by Operator' | 'Pending Review';
+  reminderId: string;
+  taskId: string;
+  taskTitle: string;
+  message: string;
+  scheduledFor: string;
+  deliveredAt: string;
 }
 
 export type VoiceState = 'idle' | 'listening' | 'processing' | 'speaking' | 'error';
